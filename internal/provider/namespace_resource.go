@@ -81,11 +81,8 @@ func (r *NamespaceResource) Schema(ctx context.Context, req resource.SchemaReque
 
 		Attributes: map[string]schema.Attribute{
 			"name": schema.StringAttribute{
-				MarkdownDescription: "Namespace name. Temporal cannot rename a namespace, so changing this deletes the namespace and creates a new one.",
+				MarkdownDescription: "Namespace name. It cannot be changed after the namespace is created.",
 				Required:            true,
-				PlanModifiers: []planmodifier.String{
-					stringplanmodifier.RequiresReplace(),
-				},
 			},
 			"id": schema.StringAttribute{
 				MarkdownDescription: "Namespace identifier",
@@ -324,6 +321,17 @@ func (r *NamespaceResource) Update(ctx context.Context, req resource.UpdateReque
 	resp.Diagnostics.Append(req.Plan.Get(ctx, &data)...)
 
 	if resp.Diagnostics.HasError() {
+		return
+	}
+
+	// The name can be unknown in the plan, so ModifyPlan does not see every change.
+	var priorName types.String
+	resp.Diagnostics.Append(req.State.GetAttribute(ctx, path.Root("name"), &priorName)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	if !data.Name.Equal(priorName) {
+		addNamespaceRenameError(&resp.Diagnostics, priorName, data.Name)
 		return
 	}
 
@@ -579,6 +587,18 @@ func (r *NamespaceResource) ModifyPlan(ctx context.Context, req resource.ModifyP
 	if req.Plan.Raw.IsNull() {
 		return
 	}
+	if !req.State.Raw.IsNull() {
+		var priorName, plannedName types.String
+		resp.Diagnostics.Append(req.State.GetAttribute(ctx, path.Root("name"), &priorName)...)
+		resp.Diagnostics.Append(req.Plan.GetAttribute(ctx, path.Root("name"), &plannedName)...)
+		if resp.Diagnostics.HasError() {
+			return
+		}
+		if !plannedName.IsUnknown() && !plannedName.Equal(priorName) {
+			addNamespaceRenameError(&resp.Diagnostics, priorName, plannedName)
+			return
+		}
+	}
 	var configuredDays types.Int64
 	var priorDays types.Int64
 	var priorPeriod, plannedPeriod types.String
@@ -608,4 +628,13 @@ func (r *NamespaceResource) ModifyPlan(ctx context.Context, req resource.ModifyP
 		!plannedPeriod.IsNull() && !plannedPeriod.IsUnknown() && plannedPeriod.Equal(priorPeriod) {
 		resp.Diagnostics.Append(resp.Plan.SetAttribute(ctx, path.Root("retention"), priorDays)...)
 	}
+}
+
+func addNamespaceRenameError(diags *diag.Diagnostics, prior, planned types.String) {
+	diags.AddAttributeError(
+		path.Root("name"),
+		"name cannot be changed",
+		fmt.Sprintf("Temporal cannot rename a namespace (%q to %q). Keep the current name, or create a new temporal_namespace resource.",
+			prior.ValueString(), planned.ValueString()),
+	)
 }

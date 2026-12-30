@@ -112,67 +112,67 @@ func TestAccNamespaceWithoutOwnerEmail(t *testing.T) {
 	})
 }
 
+// A namespace cannot be renamed, and an attempt must not change any namespace.
 func TestAccNamespaceRename(t *testing.T) {
-	oldName := acctest.RandomWithPrefix("tf-acc-test")
-	newName := acctest.RandomWithPrefix("tf-acc-test")
-
-	config := func(name string) string {
-		return providerConfig + `
-				resource "temporal_namespace" "test" {
-					name        = "` + name + `"
-					description = "This is a test namespace"
-				}
-				`
-	}
-
-	resource.Test(t, resource.TestCase{
-		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
-		Steps: []resource.TestStep{
-			{
-				Config: config(oldName),
-			},
-			{
-				Config: config(newName),
-				ConfigPlanChecks: resource.ConfigPlanChecks{
-					PreApply: []plancheck.PlanCheck{
-						plancheck.ExpectResourceAction("temporal_namespace.test", plancheck.ResourceActionReplace),
-					},
-				},
-				Check: resource.TestCheckResourceAttr("temporal_namespace.test", "name", newName),
-			},
-		},
-	})
-}
-
-// A new name that is already in use must not take over the other namespace.
-func TestAccNamespaceRenameToExistingNamespace(t *testing.T) {
 	name := acctest.RandomWithPrefix("tf-acc-test")
 	otherName := acctest.RandomWithPrefix("tf-acc-test")
+	freeName := acctest.RandomWithPrefix("tf-acc-test")
 
-	config := func(name string) string {
+	// The output of terraform_data is unknown in the plan when its input changes.
+	config := func(input, nameExpression string) string {
 		return providerConfig + `
+				resource "terraform_data" "name" {
+					input = "` + input + `"
+				}
+
 				resource "temporal_namespace" "other" {
 					name        = "` + otherName + `"
 					description = "Other namespace"
 				}
 
 				resource "temporal_namespace" "test" {
-					name        = "` + name + `"
+					name        = ` + nameExpression + `
 					description = "This is a test namespace"
 					depends_on  = [temporal_namespace.other]
 				}
 				`
 	}
+	unchanged := resource.ComposeAggregateTestCheckFunc(
+		resource.TestCheckResourceAttr("temporal_namespace.test", "name", name),
+		resource.TestCheckResourceAttr("temporal_namespace.test", "description", "This is a test namespace"),
+		resource.TestCheckResourceAttr("temporal_namespace.other", "name", otherName),
+		resource.TestCheckResourceAttr("temporal_namespace.other", "description", "Other namespace"),
+	)
+	refused := regexp.MustCompile("name cannot be changed")
 
 	resource.Test(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{
-				Config: config(name),
+				Config: config(name, `"`+name+`"`),
+				Check:  unchanged,
 			},
+			// Free name
 			{
-				Config:      config(otherName),
-				ExpectError: regexp.MustCompile(`namespace\s+is\s+already\s+registered`),
+				Config:      config(name, `"`+freeName+`"`),
+				PlanOnly:    true,
+				ExpectError: refused,
+			},
+			// Name of another namespace
+			{
+				Config:      config(name, `"`+otherName+`"`),
+				PlanOnly:    true,
+				ExpectError: refused,
+			},
+			// Name that is only known at apply
+			{
+				Config:      config(otherName, "terraform_data.name.output"),
+				ExpectError: refused,
+			},
+			// Unknown name that is the same at apply
+			{
+				Config: config(name, "terraform_data.name.output"),
+				Check:  unchanged,
 			},
 		},
 	})
