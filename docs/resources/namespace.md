@@ -32,7 +32,7 @@ resource "temporal_namespace" "example" {
 
 - `active_cluster_name` (String) Active Cluster Name
 - `clusters` (List of String) Clusters
-- `description` (String) Namespace Description. Temporal cannot clear a description, so removing this keeps the current one.
+- `description` (String) Namespace description. Once set, it can be changed but not cleared. Removing this attribute does not delete the description: the namespace keeps the current text, and Terraform stops managing it. Setting it to an empty string on a namespace that has a description returns an error.
 - `history_archival_state` (String) History Archival State
 - `history_archival_uri` (String) History Archival URI
 - `is_global_namespace` (Boolean) Namespace is Global

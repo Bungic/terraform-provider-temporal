@@ -137,6 +137,12 @@ func TestAccNamespaceWithoutDescription(t *testing.T) {
 				Config: config(`description = "This is a test namespace"`),
 				Check:  resource.TestCheckResourceAttr("temporal_namespace.test", "description", "This is a test namespace"),
 			},
+			// An empty description on a namespace that has one is refused in the plan
+			{
+				Config:      config(`description = ""`),
+				PlanOnly:    true,
+				ExpectError: regexp.MustCompile("description cannot be cleared once set"),
+			},
 			// Removing description from the config keeps the existing value
 			{
 				Config: config(""),

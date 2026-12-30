@@ -92,7 +92,7 @@ func (r *NamespaceResource) Schema(ctx context.Context, req resource.SchemaReque
 				},
 			},
 			"description": schema.StringAttribute{
-				MarkdownDescription: "Namespace Description. Temporal cannot clear a description, so removing this keeps the current one.",
+				MarkdownDescription: "Namespace description. Once set, it can be changed but not cleared. Removing this attribute does not delete the description: the namespace keeps the current text, and Terraform stops managing it. Setting it to an empty string on a namespace that has a description returns an error.",
 				Optional:            true,
 				Computed:            true,
 				PlanModifiers: []planmodifier.String{
@@ -578,6 +578,23 @@ var _ resource.ResourceWithModifyPlan = &NamespaceResource{}
 func (r *NamespaceResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
 	if req.Plan.Raw.IsNull() {
 		return
+	}
+	if !req.State.Raw.IsNull() {
+		var configured, prior types.String
+		resp.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root("description"), &configured)...)
+		resp.Diagnostics.Append(req.State.GetAttribute(ctx, path.Root("description"), &prior)...)
+		if resp.Diagnostics.HasError() {
+			return
+		}
+		if !configured.IsNull() && !configured.IsUnknown() &&
+			configured.ValueString() == "" && prior.ValueString() != "" {
+			resp.Diagnostics.AddAttributeError(
+				path.Root("description"),
+				"description cannot be cleared once set",
+				"Temporal ignores an empty description on update. Set a non-empty description, or remove the attribute to keep the current one.",
+			)
+			return
+		}
 	}
 	var configuredDays types.Int64
 	var priorDays types.Int64
